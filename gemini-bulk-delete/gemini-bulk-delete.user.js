@@ -103,29 +103,34 @@
             background-color: var(--gemini-bulk-selected-bg);
         }
 
-        /* Inline Toolbar */
-        .${TOOLBAR_CLASS} {
+        /* Header Controls Container */
+        .gemini-bulk-controls {
             display: flex;
             align-items: center;
-            gap: 12px;
-            margin-left: 16px;
-            padding-left: 16px;
-            opacity: 0;
-            transition: opacity 0.3s ease, visibility 0.3s;
-            visibility: hidden;
+            gap: 6px;
+            flex-shrink: 0;
+            margin-right: 4px;
+        }
+
+        /* Inline Toolbar */
+        .${TOOLBAR_CLASS} {
+            display: none;
+            align-items: center;
+            gap: 4px;
+            white-space: nowrap;
         }
         .${TOOLBAR_CLASS}.visible {
-            opacity: 1;
-            visibility: visible;
+            display: flex;
         }
         .${TOOLBAR_CLASS} span {
             color: var(--gemini-bulk-text);
+            font-size: 12px;
         }
         .${TOOLBAR_CLASS} button {
             background: transparent;
             border: none;
             cursor: pointer;
-            padding: 8px;
+            padding: 4px;
             border-radius: 50%;
             display: flex;
             align-items: center;
@@ -141,20 +146,14 @@
             cursor: not-allowed;
         }
         .${TOOLBAR_CLASS} svg {
-            width: 20px;
-            height: 20px;
+            width: 18px;
+            height: 18px;
             fill: currentColor;
         }
-        
-        /* Select All Container Alignment */
-        .gemini-bulk-title-container {
-            display: flex !important;
-            align-items: center !important;
-        }
-        
+
         /* Select All Checkbox Specifics */
-        .gemini-bulk-select-all {
-            margin: 0 0 0 10px !important; /* Margin-left for separation */
+        .${CHECKBOX_SELECT_ALL_CLASS} {
+            margin: 0 !important;
             width: 18px !important;
             height: 18px !important;
         }
@@ -248,13 +247,18 @@
         }
 
         injectSelectAll() {
-            const titleContainer = document.querySelector('button[aria-controls="sidenav-section-content-chats"]');
-            if (!titleContainer || titleContainer.querySelector(`.${CHECKBOX_SELECT_ALL_CLASS}`)) {
+            const titleBtn = document.querySelector('button[aria-controls="sidenav-section-content-chats"]');
+            if (!titleBtn) {
                 return;
             }
 
-            // Add class for styling logic
-            titleContainer.classList.add('gemini-bulk-title-container');
+            const headerRow = titleBtn.closest('.expandable-section-header-row') || titleBtn.parentElement;
+            if (!headerRow || headerRow.querySelector(`.${CHECKBOX_SELECT_ALL_CLASS}`)) {
+                return;
+            }
+
+            const controls = document.createElement('div');
+            controls.className = 'gemini-bulk-controls';
 
             const checkbox = document.createElement('input');
             checkbox.type = 'checkbox';
@@ -270,25 +274,27 @@
                 checkboxes.forEach(cb => {
                     cb.checked = checked;
                     const link = cb.closest('a');
-                    if (checked) {
-                        link.classList.add('gemini-bulk-selected');
-                        count++;
-                    } else {
-                        link.classList.remove('gemini-bulk-selected');
+                    if (link) {
+                        if (checked) {
+                            link.classList.add('gemini-bulk-selected');
+                            count++;
+                        } else {
+                            link.classList.remove('gemini-bulk-selected');
+                        }
                     }
                 });
                 this.state.selectedCount = count;
             });
 
             // Append Select All Checkbox
-            titleContainer.appendChild(checkbox);
+            controls.appendChild(checkbox);
 
             // Create Toolbar
             const toolbar = document.createElement('div');
             toolbar.classList.add(TOOLBAR_CLASS, 'gds-label-l');
             toolbar.innerHTML = html`
                 <span>0 selected</span>
-                <button title="Delete Selected">
+                <button type="button" title="Delete Selected" disabled>
                     <svg viewBox="0 0 24 24">
                         <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
                     </svg>
@@ -304,7 +310,9 @@
                 this.deleteSelectedItems();
             });
 
-            titleContainer.appendChild(toolbar);
+            controls.appendChild(toolbar);
+            titleBtn.insertAdjacentElement('afterend', controls);
+            this.updateToolbar(this.state);
         }
 
         handleCheckboxChange(e) {
