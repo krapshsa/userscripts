@@ -346,12 +346,12 @@
             }
 
             // Sync state after all operations
-            this.state.selectedCount = 0;
-            this.deleteBtn.disabled = false;
+            const remainingChecked = document.querySelectorAll(`.${CHECKBOX_ITEM_CLASS}:checked`).length;
+            this.state.selectedCount = remainingChecked;
 
             // Uncheck Select All if present
             const selectAllCtx = document.querySelector(`.${CHECKBOX_SELECT_ALL_CLASS}`);
-            if (selectAllCtx) {
+            if (selectAllCtx && remainingChecked === 0) {
                 selectAllCtx.checked = false;
             }
 
@@ -409,55 +409,60 @@
             });
         }
 
+        findClickableButton(root, selectors) {
+            for (const selector of selectors) {
+                const el = root.querySelector(selector);
+                if (el) {
+                    const target = el.matches('button') ? el : (el.querySelector('button') || el);
+                    if (target) {
+                        return target;
+                    }
+                }
+            }
+            return null;
+        }
+
+        findVisibleButton(selectors) {
+            for (const selector of selectors) {
+                const el = document.querySelector(selector);
+                if (!el) {
+                    continue;
+                }
+                const target = el.matches('button') ? el : (el.querySelector('button') || el);
+                if (target && this.isVisible(target)) {
+                    return target;
+                }
+            }
+            return null;
+        }
+
         async deleteConversation(row) {
             try {
-                const menuButtonSelector = 'button[data-test-id="actions-menu-button"], gem-icon-button[data-test-id="actions-menu-button"]';
+                const rowContainer = row.closest('gem-nav-list-item[data-test-id="conversation"]') || row.parentElement;
+                if (!rowContainer) {
+                    throw new Error('Conversation container not found');
+                }
 
-                // Try finding button in row (<a>) or parent container
-                let menuButton = row.parentElement.querySelector(menuButtonSelector);
+                // 1. Find the actual clickable <button> inside the actions menu trigger
+                const menuButton = this.findClickableButton(rowContainer, [
+                    'gem-icon-button[data-test-id="actions-menu-button"] button',
+                    'button[data-test-id="actions-menu-button"]',
+                    '[data-test-id="actions-menu-button"]'
+                ]);
                 if (!menuButton) {
-                    throw new Error('Menu button not found in row or immediate parent');
+                    throw new Error('Menu button not found in conversation row');
                 }
 
-                // Scroll just in case
                 menuButton.scrollIntoView({ block: 'nearest' });
-
-                // Try to force visibility via events
-                [row, row.parentElement].forEach(el => {
-                    if (el) {
-                        el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-                        el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
-                        el.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
-                    }
-                });
-
-                // Force CSS visibility
-                menuButton.style.visibility = 'visible';
-                menuButton.style.opacity = '1';
-                menuButton.style.display = 'block';
-
-                // Click menu to open
-                try {
-                    await this.waitFor(
-                        () => this.isVisible(menuButton),
-                        1000,
-                        'Menu button visibility'
-                    );
-                } catch (e) {
-                    // Ignore visibility timeout if we can click it anyway
-                    console.warn('Button not visible, trying to click anyway');
-                }
-
                 menuButton.click();
 
-                // 2. Wait for the menu to appear (global, usually appended to body or near end)
-                // We identify it by role="menu". To be safe, look for the 'Delete' option immediately.
-                const deleteOptionSelector = 'button[role="menuitem"][data-test-id="delete-button"]';
+                // 2. Wait for the Delete menu item to appear
                 const deleteOption = await this.waitFor(
-                    () => {
-                        const el = document.querySelector(deleteOptionSelector);
-                        return (el && this.isVisible(el)) ? el : null;
-                    },
+                    () => this.findVisibleButton([
+                        'button[role="menuitem"][data-test-id="delete-button"]',
+                        '[data-test-id="delete-button"] button',
+                        '[data-test-id="delete-button"]'
+                    ]),
                     2000,
                     'Delete menu option'
                 );
@@ -465,13 +470,16 @@
                 // 3. Click Delete
                 deleteOption.click();
 
-                // 4. Wait for confirmation dialog
-                const confirmButtonSelector = 'gem-button[data-test-id="confirm-button"]';
+                // 4. Wait for confirmation dialog button
                 const confirmButton = await this.waitFor(
-                    () => {
-                        const el = document.querySelector(confirmButtonSelector);
-                        return (el && this.isVisible(el)) ? el : null;
-                    },
+                    () => this.findVisibleButton([
+                        '[data-test-id="confirm-button"] button',
+                        'button[data-test-id="confirm-button"]',
+                        'gem-button[data-test-id="confirm-button"]',
+                        'mat-dialog-container mat-dialog-actions gem-button[cdkfocusinitial] button',
+                        'mat-dialog-container mat-dialog-actions button[cdkfocusinitial]',
+                        'mat-dialog-container mat-dialog-actions button[jslog^="186009;"]'
+                    ]),
                     2000,
                     'Confirm deletion button'
                 );
@@ -479,18 +487,14 @@
                 // 5. Click Confirm
                 confirmButton.click();
 
-                // 6. KEY VERIFICATION: Wait for the row to be removed from DOM
-                // This guarantees the action is effectively complete before moving on.
+                // 6. KEY VERIFICATION: Wait for the row to be removed from DOM and dialog closed
                 await this.waitFor(
-                    () => !row.isConnected,
+                    () => !row.isConnected && !document.querySelector('mat-dialog-container'),
                     10000,
                     'Row detachment'
                 );
-
-                // Small breath to let UI settle if needed, though detachment is a strong signal
-                // await new Promise(r => setTimeout(r, 100));
             } catch (err) {
-                console.error('Delete failed for conversation:', err);
+                console.error('[Bulk Delete] Delete failed for conversation:', err);
                 // Optionally visually flag the failure
                 row.style.outline = '2px solid red';
             }
