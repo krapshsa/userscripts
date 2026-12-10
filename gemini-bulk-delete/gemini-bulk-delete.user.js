@@ -16,9 +16,14 @@
     // =========================================================================
     // Utilities
     // =========================================================================
-    const policy = window.trustedTypes && window.trustedTypes.createPolicy ?
-        window.trustedTypes.createPolicy('geminiBulkDeletePolicy', { createHTML: s => s }) :
-        { createHTML: s => s };
+    let policy = { createHTML: s => s };
+    if (window.trustedTypes && window.trustedTypes.createPolicy) {
+        try {
+            policy = window.trustedTypes.createPolicy('geminiBulkDeletePolicy', { createHTML: s => s });
+        } catch (err) {
+            console.warn('[Bulk Delete] Failed to create Trusted Types policy:', err);
+        }
+    }
 
     function html(strings, ...values) {
         const raw = strings.reduce((acc, str, i) => acc + str + (values[i] || ''), '');
@@ -98,8 +103,18 @@
         .${CHECKBOX_STYLE_CLASS}:hover {
             border-color: var(--gemini-bulk-accent-hover);
         }
+        .gemini-bulk-row-link {
+            display: flex !important;
+            align-items: center !important;
+        }
+        .${CHECKBOX_ITEM_CLASS} {
+            margin-right: 8px;
+        }
         .gemini-bulk-selected {
             background-color: var(--gemini-bulk-selected-bg);
+        }
+        .gemini-bulk-error {
+            outline: 2px solid var(--gemini-bulk-danger);
         }
 
         /* Header Controls Container */
@@ -240,8 +255,7 @@
 
                 link.insertBefore(checkbox, link.firstChild);
                 link.dataset.bulkDeleteProcessed = 'true';
-                link.style.display = 'flex';
-                link.style.alignItems = 'center';
+                link.classList.add('gemini-bulk-row-link');
             });
         }
 
@@ -445,6 +459,7 @@
 
         async deleteConversation(row) {
             try {
+                row.classList.remove('gemini-bulk-error');
                 const rowContainer = row.closest('gem-nav-list-item[data-test-id="conversation"]') || row.parentElement;
                 if (!rowContainer) {
                     throw new Error('Conversation container not found');
@@ -502,8 +517,7 @@
                 );
             } catch (err) {
                 console.error('[Bulk Delete] Delete failed for conversation:', err);
-                // Optionally visually flag the failure
-                row.style.outline = '2px solid red';
+                row.classList.add('gemini-bulk-error');
             }
         }
     }
