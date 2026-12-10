@@ -1,11 +1,10 @@
 // ==UserScript==
 // @name         Gemini Bulk Delete
 // @namespace    http://tampermonkey.net/
-// @version      0.9
+// @version      0.10
 // @description  Bulk delete Gemini conversations
 // @author       Antigravity
-// @match        https://gemini.google.com/app*
-// @match        https://gemini.google.com/u/*/app/*
+// @match        https://gemini.google.com/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=gemini.google.com
 // @noframes
 // @grant        none
@@ -225,7 +224,7 @@
         }
 
         injectCheckboxes() {
-            const links = document.querySelectorAll('a[href^="/app/"]');
+            const links = document.querySelectorAll('gem-nav-list-item[data-test-id="conversation"] a[href*="/app/"], a[href^="/app/"]');
             links.forEach(link => {
                 if (link.dataset.bulkDeleteProcessed) {
                     return;
