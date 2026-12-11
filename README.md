@@ -15,3 +15,17 @@ A collection of Tampermonkey userscripts for adding useful features to web appli
 2. Open the `.user.js` file for the script you want to use.
 3. Copy its contents into a new Tampermonkey script and save it.
 4. Open the supported website and refresh the page.
+
+## Local Development
+
+Generate gitignored Tampermonkey `@require file://` dev loaders for this machine:
+
+```bash
+node scripts/gen-dev.mjs
+# or filter by script name:
+node scripts/gen-dev.mjs chatgpt
+```
+
+1. Enable **Allow access to file URLs** in your browser's Tampermonkey extension settings.
+2. Open or copy the generated `.dev/*.dev.user.js` file into Tampermonkey.
+3. Edit the actual `*.user.js` source file and refresh the target page to test changes immediately.
