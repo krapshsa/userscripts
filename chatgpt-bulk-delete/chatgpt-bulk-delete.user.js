@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         ChatGPT Bulk Delete Conversations
 // @namespace    https://chatgpt.com/
-// @version      3.0.21
+// @version      3.1.0
 // @description  Select and bulk delete ChatGPT conversations from the sidebar.
 // @author       vcc
 // @match        https://chatgpt.com/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=chatgpt.com
 // @noframes
-// @grant        GM_addStyle
+// @grant        none
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -25,15 +25,27 @@
     };
 
     const SELECTOR = {
-        conversation: 'a[href^="/c/"]',
-        options: 'button[data-conversation-options-trigger]',
+        historyContainer: '[data-sidebar-project-container-id="chats"]',
+        historyListFallback: '[data-sidebar-archive-list^="chatgpt:chats"]',
+        section: 'section[data-app-action-sidebar-section]',
+        sectionToggle: 'button[data-app-action-sidebar-section-toggle]',
+        conversationRow: '[data-sidebar-archive-chatgpt-id]',
+        conversationTitle: '[data-thread-title]',
+        options: 'button[aria-haspopup="menu"]',
         menu: '[role="menu"]',
-        deleteAction: '[data-testid="delete-chat-menu-item"]',
+        deleteAction: '[role="menu"][data-state="open"] [role="menuitem"][data-color="danger"], [data-testid="delete-chat-menu-item"]',
         dialog: '[role="dialog"]',
-        confirmDeleteButton: 'button[data-testid="delete-conversation-confirm-button"]',
+        confirmDeleteButton: 'button[data-testid="delete-conversation-confirm-button"], [role="dialog"][data-state="open"] form button[type="submit"][class*="danger"]',
     };
 
-    GM_addStyle(`
+    function css(strings, ...values) {
+        const raw = strings.reduce((acc, str, i) => acc + str + (values[i] || ''), '');
+        const style = document.createElement('style');
+        style.textContent = raw;
+        (document.head || document.documentElement).appendChild(style);
+    }
+
+    css`
         .${CLASS.checkbox} {
             appearance: auto;
             -webkit-appearance: checkbox;
@@ -42,6 +54,7 @@
             margin: 0;
             accent-color: #10a37f;
             cursor: pointer;
+            pointer-events: auto;
         }
 
         .${CLASS.checkbox}:disabled {
@@ -55,16 +68,15 @@
 
         .${CLASS.row} > .${CLASS.itemCheckbox} {
             position: absolute;
-            inset-inline-start: 16px;
+            inset-inline-start: 10px;
             top: 50%;
             z-index: 4;
             transform: translateY(-50%);
         }
 
-        /* Reserve checkbox space both before sync() decorates a new link and
-           while ChatGPT replaces that link with its inline title editor. */
-        #history a[href^="/c/"],
-        .${CLASS.row} > .${CLASS.itemCheckbox} + * {
+        /* Reserve checkbox space before sync() decorates newly loaded rows. */
+        ${SELECTOR.historyContainer} ${SELECTOR.conversationRow},
+        .${CLASS.row} {
             padding-inline-start: 36px !important;
         }
 
@@ -73,6 +85,7 @@
         }
 
         .${CLASS.toolbarRow} {
+            align-items: center !important;
             justify-content: flex-start !important;
         }
 
@@ -82,15 +95,11 @@
             padding-inline-end: 4px !important;
         }
 
-        .${CLASS.toolbarRow} > :last-child:not(.${CLASS.toolbar}) {
-            margin-inline-start: auto !important;
-        }
-
         .${CLASS.toolbar} {
             display: inline-flex;
             align-items: center;
             gap: 4px;
-            margin-inline-start: 2px;
+            margin-inline-start: 4px;
             font-size: 12px;
             vertical-align: middle;
         }
@@ -121,7 +130,7 @@
         .${CLASS.toolbar} [hidden] {
             display: none;
         }
-    `);
+    `;
 
     function isVisible(element) {
         if (!element) {
@@ -191,7 +200,11 @@
                 childList: true,
                 subtree: true,
                 attributes: true,
-                attributeFilter: ['href'],
+                attributeFilter: [
+                    'data-sidebar-archive-chatgpt-id',
+                    'data-app-action-sidebar-section-collapsed',
+                    'aria-expanded',
+                ],
             });
             this.sync();
         }
@@ -208,41 +221,54 @@
         }
 
         getHistoryContainer() {
-            return document.getElementById('history');
+            return document.querySelector(SELECTOR.historyContainer)
+                ?? document.querySelector(SELECTOR.historyListFallback)?.closest(SELECTOR.section)
+                ?? null;
         }
 
-        getConversationLinks() {
-            return [...(this.getHistoryContainer()?.querySelectorAll(SELECTOR.conversation) ?? [])];
+        getConversationRows() {
+            return [...(this.getHistoryContainer()?.querySelectorAll(SELECTOR.conversationRow) ?? [])];
         }
 
-        getConversationId(link) {
-            return link.querySelector(SELECTOR.options)
-                ?.dataset.conversationOptionsTrigger ?? null;
+        getConversationId(row) {
+            return row?.dataset.sidebarArchiveChatgptId ?? null;
+        }
+
+        getConversationTitle(row) {
+            return row?.getAttribute('aria-label')?.trim()
+                || row?.querySelector(SELECTOR.conversationTitle)?.textContent?.trim()
+                || 'conversation';
+        }
+
+        getRowCheckbox(row) {
+            return [...row.children].find(
+                child => child instanceof HTMLInputElement && child.classList.contains(CLASS.itemCheckbox)
+            ) ?? null;
+        }
+
+        isHistoryCollapsed() {
+            const section = this.getHistoryContainer()?.querySelector(SELECTOR.section)
+                ?? this.getHistoryContainer()?.closest(SELECTOR.section);
+            return section?.getAttribute('data-app-action-sidebar-section-collapsed') === 'true';
         }
 
         sync() {
-            const links = this.getConversationLinks();
+            const rows = this.getConversationRows();
 
-            for (const link of links) {
-                const conversationId = this.getConversationId(link);
-                const row = link.parentElement;
-                if (!conversationId || !row) {
+            for (const row of rows) {
+                const conversationId = this.getConversationId(row);
+                if (!conversationId) {
                     continue;
                 }
-                link.querySelector(`.${CLASS.itemCheckbox}`)?.remove();
                 row.classList.add(CLASS.row);
 
-                let checkbox = link.previousElementSibling;
-                if (
-                    !(checkbox instanceof HTMLInputElement)
-                    || !checkbox.classList.contains(CLASS.itemCheckbox)
-                    || checkbox.dataset.conversationId !== conversationId
-                ) {
-                    if (checkbox?.classList.contains(CLASS.itemCheckbox)) {
+                let checkbox = this.getRowCheckbox(row);
+                if (!checkbox || checkbox.dataset.conversationId !== conversationId) {
+                    if (checkbox) {
                         checkbox.remove();
                     }
                     checkbox = this.createConversationCheckbox(conversationId);
-                    row.insertBefore(checkbox, link);
+                    row.appendChild(checkbox);
                 }
             }
 
@@ -255,7 +281,7 @@
             checkbox.type = 'checkbox';
             checkbox.className = `${CLASS.checkbox} ${CLASS.itemCheckbox}`;
             checkbox.dataset.conversationId = conversationId;
-            for (const eventName of ['pointerdown', 'click']) {
+            for (const eventName of ['pointerdown', 'mousedown', 'click']) {
                 checkbox.addEventListener(eventName, event => event.stopPropagation());
             }
             checkbox.addEventListener('change', event => {
@@ -284,7 +310,9 @@
             selectAll.className = CLASS.checkbox;
             selectAll.title = 'Select all visible conversations';
             selectAll.setAttribute('aria-label', selectAll.title);
-            selectAll.addEventListener('click', event => event.stopPropagation());
+            for (const eventName of ['pointerdown', 'mousedown', 'click']) {
+                selectAll.addEventListener(eventName, event => event.stopPropagation());
+            }
             selectAll.addEventListener('change', event => {
                 for (const conversationId of this.getVisibleConversationIds()) {
                     if (event.currentTarget.checked) {
@@ -302,6 +330,7 @@
             deleteButton.textContent = '🗑';
             deleteButton.title = 'Delete selected conversations';
             deleteButton.setAttribute('aria-label', deleteButton.title);
+            deleteButton.addEventListener('pointerdown', event => event.stopPropagation());
             deleteButton.addEventListener('click', event => {
                 event.stopPropagation();
                 void this.deleteSelectedConversations();
@@ -321,13 +350,13 @@
         }
 
         findSelectionToolbarAnchor() {
-            return this.getHistoryContainer()
-                ?.previousElementSibling
-                ?.querySelector('h2')
-                ?.closest('button') ?? null;
+            return this.getHistoryContainer()?.querySelector(SELECTOR.sectionToggle) ?? null;
         }
 
         getVisibleConversationIds() {
+            if (this.isHistoryCollapsed()) {
+                return [];
+            }
             const checkboxes = this.getHistoryContainer()
                 ?.querySelectorAll(`.${CLASS.itemCheckbox}`) ?? [];
             return [...checkboxes]
@@ -337,20 +366,17 @@
         }
 
         updateSelectionUI() {
-            for (const link of this.getConversationLinks()) {
-                const conversationId = this.getConversationId(link);
-                const checkbox = link.previousElementSibling;
-                if (!conversationId || !checkbox?.classList.contains(CLASS.itemCheckbox)) {
+            for (const row of this.getConversationRows()) {
+                const conversationId = this.getConversationId(row);
+                const checkbox = this.getRowCheckbox(row);
+                if (!conversationId || !checkbox) {
                     continue;
                 }
                 const selected = this.selected.has(conversationId);
                 checkbox.checked = selected;
                 checkbox.disabled = this.running;
-                checkbox.setAttribute(
-                    'aria-label',
-                    `Select ${link.textContent.trim() || 'conversation'}`
-                );
-                link.classList.toggle(CLASS.selected, selected);
+                checkbox.setAttribute('aria-label', `Select ${this.getConversationTitle(row)}`);
+                row.classList.toggle(CLASS.selected, selected);
             }
 
             if (!this.toolbar?.isConnected) {
@@ -380,45 +406,54 @@
                 .filter(isOperable);
         }
 
-        getConversationDeleteConfirmButton() {
-            const button = document.querySelector(SELECTOR.confirmDeleteButton);
-            return isOperable(button) ? button : null;
+        getConversationDeleteConfirmButtons() {
+            return [...document.querySelectorAll(SELECTOR.confirmDeleteButton)]
+                .filter(isOperable);
+        }
+
+        openMenuButton(button) {
+            // Radix DropdownMenu.Trigger opens on left-button pointerdown, not click.
+            const pointerDown = new PointerEvent('pointerdown', {
+                bubbles: true,
+                cancelable: true,
+                button: 0,
+                ctrlKey: false,
+            });
+            button.dispatchEvent(pointerDown);
+            if (!pointerDown.defaultPrevented) {
+                button.click();
+            }
         }
 
         async submitConversationDelete(conversationId) {
             let submitted = false;
             try {
-                const link = this.getConversationLinks()
+                const row = this.getConversationRows()
                     .find(item => this.getConversationId(item) === conversationId);
-                if (!link) {
+                if (!row) {
                     throw new Error(`Conversation not found: ${conversationId}`);
                 }
 
-                link.scrollIntoView({ block: 'nearest' });
-                for (const target of [link.parentElement, link]) {
-                    for (const type of ['mouseover', 'mouseenter', 'mousemove']) {
-                        target?.dispatchEvent(new MouseEvent(type, { bubbles: true }));
-                    }
-                }
+                row.scrollIntoView({ block: 'nearest' });
 
                 const options = await waitFor(() => {
-                    const button = link.querySelector(SELECTOR.options);
+                    const button = row.querySelector(SELECTOR.options);
                     return isOperable(button) ? button : null;
                 }, 2500, 'conversation options button');
 
                 const oldDeleteActions = new Set(this.getConversationDeleteActions());
-                options.click();
+                this.openMenuButton(options);
                 const deleteAction = await waitFor(() => {
                     return this.getConversationDeleteActions()
                         .find(item => !oldDeleteActions.has(item));
                 }, 2500, 'delete menu item');
 
+                const oldConfirmButtons = new Set(this.getConversationDeleteConfirmButtons());
                 deleteAction.click();
-                const confirm = await waitFor(
-                    () => this.getConversationDeleteConfirmButton(),
-                    2500,
-                    'delete confirmation'
-                );
+                const confirm = await waitFor(() => {
+                    return this.getConversationDeleteConfirmButtons()
+                        .find(button => !oldConfirmButtons.has(button));
+                }, 2500, 'delete confirmation');
                 const dialog = confirm.closest(SELECTOR.dialog);
                 if (!dialog) {
                     throw new Error('Delete confirmation dialog was not found');
@@ -427,11 +462,11 @@
                 confirm.click();
                 submitted = true;
 
-                // Do not wait for the sidebar row; it can remain long after the
-                // request is accepted. Only wait for the shared dialog to close.
+                // Wait for the modal dialog to finish closing so Radix unlocks
+                // pointer events before opening the next conversation's menu.
                 await waitFor(
                     () => !dialog.isConnected || !isVisible(dialog),
-                    1500,
+                    10000,
                     'delete confirmation dialog to close'
                 );
             } catch (error) {
@@ -453,18 +488,20 @@
             if (this.getVisibleOverlays().length === 0) {
                 return true;
             }
-            const target = document.activeElement instanceof Element
-                ? document.activeElement
-                : document.body;
-            target.dispatchEvent(new KeyboardEvent('keydown', {
+            const escapeEvent = () => new KeyboardEvent('keydown', {
                 key: 'Escape',
                 code: 'Escape',
                 bubbles: true,
-            }));
+                cancelable: true,
+            });
+            if (document.activeElement instanceof Element) {
+                document.activeElement.dispatchEvent(escapeEvent());
+            }
+            document.dispatchEvent(escapeEvent());
             try {
                 await waitFor(
                     () => this.getVisibleOverlays().length === 0,
-                    1000,
+                    1500,
                     'open menu or dialog to close'
                 );
                 return true;
